@@ -1,0 +1,12 @@
+{{ define "linksnap.telegram" -}}
+{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}🔴{{ else }}🟠{{ end }} <b>FIRING: {{ .CommonLabels.alertname }}</b>{{ else }}✅ <b>RESOLVED: {{ .CommonLabels.alertname }}</b>{{ end }}
+{{ range .Alerts }}
+{{ .Annotations.summary }}
+{{- if eq .Status "firing" }}
+Kiểm tra: <code>{{ .Annotations.action }}</code>
+Xử lý: <code>{{ .Annotations.fix }}</code>
+{{- else }}
+Đã hết lúc {{ (.EndsAt.Add 25200000000000).UTC.Format "15:04:05 02/01" }}
+{{- end }}
+{{ end }}
+{{- end }}

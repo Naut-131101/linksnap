@@ -1,0 +1,63 @@
+name: CI
+
+# Mọi pull request và mọi push lên nhánh khác main.
+# Push lên main: deploy.yml gọi lại đúng file này (workflow_call) rồi mới deploy.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: linksnap
+          POSTGRES_PASSWORD: linksnap
+          POSTGRES_DB: linksnap_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Test server (logic + API trên PostgreSQL thật)
+        working-directory: server
+        env:
+          TEST_DATABASE_URL: postgres://linksnap:linksnap@127.0.0.1:5432/linksnap_test
+        run: |
+          npm ci
+          npm test
+
+      - name: Build thử server
+        working-directory: server
+        run: npm run build
+
+      - name: Build thử client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+  monitoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test quy tắc cảnh báo
+        run: >-
+          docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" --entrypoint promtool
+          prom/prometheus:v3.13.7 test rules /rules/alert-rules.test.yml

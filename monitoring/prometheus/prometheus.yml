@@ -1,0 +1,24 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    site: __DOMAIN__
+
+rule_files:
+  - alert-rules.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ['127.0.0.1:9093']
+
+scrape_configs:
+  # Máy chủ: CPU, RAM, disk, network
+  - job_name: node
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+
+  # App: lấy số liệu của TỪNG instance
+  - job_name: linksnap
+    static_configs:
+      - targets: ['127.0.0.1:4001', '127.0.0.1:4002']

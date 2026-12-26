@@ -1,0 +1,42 @@
+name: Rollback
+
+# Bấm tay: tab Actions → Rollback → Run workflow. Quay về bản liền trước.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Quay về bản trước
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          SSH_TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          SSH_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519)
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+          ssh -p "$SSH_PORT" "$SSH_TARGET" "bash /opt/linksnap/current/release.sh rollback"
+
+      - name: Gửi Telegram
+        if: always()
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          STATUS: ${{ job.status }}
+          ACTOR: ${{ github.actor }}
+          LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          icon=❌; [ "$STATUS" = success ] && icon=↩️
+          curl -fsS --retry 3 "https://api.telegram.org/bot$TOKEN/sendMessage" -d chat_id="$CHAT_ID" \
+            --data-urlencode text="$(printf '%s Rollback: %s\n👤 %s\n🔍 Log: %s' "$icon" "$STATUS" "$ACTOR" "$LOG")" > /dev/null

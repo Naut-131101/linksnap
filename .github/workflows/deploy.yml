@@ -1,0 +1,103 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Hai lần push sát nhau thì xếp hàng. Không hủy bản đang chạy giữa chừng,
+# vì hủy lúc đang kích hoạt có thể để VPS ở trạng thái dở dang.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test # test đỏ thì job này không chạy, website giữ nguyên bản cũ
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ github.sha }}
+      SSH_TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+      SSH_PORT: ${{ secrets.VPS_PORT }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: '**/package-lock.json'
+
+      - name: Build trên runner
+        run: |
+          (cd server && npm ci && APP_VERSION="$VERSION" npm run build)
+          (cd client && npm ci && npm run build)
+
+      - name: Đóng gói thành phẩm
+        run: |
+          mkdir -p release
+          cp server/dist/server.cjs ops/scripts/release.sh release/
+          cp -r client/dist release/public
+          tar -czf "linksnap-$VERSION.tgz" -C release .
+
+      - name: Chuẩn bị SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          (umask 077 && printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519)
+          printf '%s\n' "$KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
+
+      - name: Đưa lên VPS và kích hoạt
+        run: |
+          scp -P "$SSH_PORT" "linksnap-$VERSION.tgz" "$SSH_TARGET:/tmp/"
+          ssh -p "$SSH_PORT" "$SSH_TARGET" "bash -s -- deploy $VERSION" < ops/scripts/release.sh
+
+      # release.sh đã kiểm tra từ bên trong VPS; bước này kiểm tra như người dùng thật
+      - name: Kiểm tra sức khỏe qua HTTPS
+        env:
+          DOMAIN: ${{ vars.DOMAIN }}
+        run: |
+          for _ in $(seq 10); do
+            if curl -fsS -m 5 "https://$DOMAIN/api/health" | grep "\"version\":\"$VERSION\""; then exit 0; fi
+            sleep 3
+          done
+          echo "Website không trả về bản $VERSION"
+          exit 1
+
+  notify:
+    needs: [test, deploy]
+    if: always() # chạy đúng 1 lần dù các job trên xanh hay đỏ → đúng 1 tin
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Gửi Telegram
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          RESULT: ${{ needs.deploy.result }}
+          TEST_RESULT: ${{ needs.test.result }}
+          # Đưa commit message qua biến môi trường: chèn thẳng vào script thì
+          # một commit message chứa lệnh shell sẽ được thực thi
+          MESSAGE: ${{ github.event.head_commit.message }}
+          ACTOR: ${{ github.actor }}
+          SITE: https://${{ vars.DOMAIN }}
+          LOG: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          commit="${GITHUB_SHA:0:7} $(head -n 1 <<< "$MESSAGE")"
+          if [ "$RESULT" = success ]; then
+            text=$(printf '✅ Deploy THÀNH CÔNG\n👤 %s\n📝 %s\n🔗 %s' "$ACTOR" "$commit" "$SITE")
+          else
+            stage="bước deploy"
+            [ "$TEST_RESULT" = success ] || stage="bước test, website giữ nguyên bản cũ"
+            text=$(printf '❌ Deploy THẤT BẠI ở %s\n👤 %s\n📝 %s\n🔍 Log: %s' "$stage" "$ACTOR" "$commit" "$LOG")
+          fi
+          curl -fsS --retry 3 "https://api.telegram.org/bot$TOKEN/sendMessage" \
+            -d chat_id="$CHAT_ID" -d disable_web_page_preview=true \
+            --data-urlencode text="$text" > /dev/null

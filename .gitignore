@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+
+# Bí mật: TUYỆT ĐỐI không commit
+.env
+.env.*
+!.env.example
+config.env
+*.pem
+*_deploy
+*_deploy.pub

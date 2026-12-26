@@ -1,0 +1,81 @@
+# "for" = điều kiện phải đúng LIÊN TỤC bao lâu mới báo, để không kêu vì nhiễu.
+# Mỗi cảnh báo kèm sẵn lệnh cần chạy; chi tiết ở docs/RUNBOOK.md.
+groups:
+  - name: ung-dung
+    rules:
+      - alert: AppDown
+        expr: sum(up{job="linksnap"}) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: Website ngừng hoạt động, cả 2 instance đều chết
+          action: systemctl status 'linksnap@*' ; journalctl -u 'linksnap@*' -n 50
+          fix: systemctl restart linksnap@4001 linksnap@4002
+
+      # Chỉ báo khi bên kia còn sống, để không kêu trùng với AppDown
+      - alert: InstanceDown
+        expr: up{job="linksnap"} == 0 and on(job) sum by(job) (up{job="linksnap"}) > 0
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Một instance đã chết ({{ $labels.instance }}), web vẫn chạy nhờ instance còn lại'
+          action: journalctl -u 'linksnap@*' -n 50
+          fix: systemctl restart linksnap@4001 linksnap@4002
+
+      - alert: DatabaseDown
+        expr: max(linksnap_db_up) == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: App không truy vấn được PostgreSQL
+          action: systemctl status postgresql@16-main ; journalctl -u postgresql@16-main -n 50
+          fix: systemctl restart postgresql
+
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_request_duration_seconds_count{job="linksnap",status=~"5.."}[5m]))
+            / sum(rate(http_request_duration_seconds_count{job="linksnap"}[5m])) * 100 > 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: '{{ printf "%.0f" $value }}% request bị lỗi 5xx trong 5 phút qua'
+          action: journalctl -u 'linksnap@*' --since '15 min ago'
+          fix: Nếu vừa deploy, chạy workflow Rollback trên GitHub
+
+  - name: may-chu
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: Mất số liệu máy chủ, cảnh báo CPU/RAM/disk đang bị mù
+          action: cd /opt/monitoring && docker compose ps
+          fix: cd /opt/monitoring && docker compose up -d
+
+      - alert: HighCPU
+        expr: 100 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100 > 80
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: 'CPU đang ở mức {{ printf "%.0f" $value }}%, kéo dài hơn 5 phút'
+          action: top -b -n 1 | head -15
+          fix: Tìm process đứng đầu danh sách rồi xem log của nó
+
+      - alert: HighRAM
+        expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 90
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: 'RAM đã dùng {{ printf "%.0f" $value }}%, nguy cơ process bị kill'
+          action: free -h ; ps aux --sort=-%mem | head
+          fix: Restart process chiếm nhiều RAM bất thường
+
+      - alert: DiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 > 85
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Ổ đĩa đã dùng {{ printf "%.0f" $value }}%'
+          action: df -h / ; du -xh / --max-depth=2 | sort -h | tail
+          fix: journalctl --vacuum-size=200M ; docker image prune -a

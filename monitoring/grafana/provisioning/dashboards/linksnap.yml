@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: linksnap
+    folder: LinkSnap
+    type: file
+    options:
+      path: /etc/grafana/dashboards

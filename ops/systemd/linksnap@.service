@@ -1,0 +1,25 @@
+# Unit mẫu: linksnap@4001 và linksnap@4002 là 2 instance, %i chính là số cổng
+[Unit]
+Description=LinkSnap (cổng %i)
+After=network-online.target postgresql.service
+Wants=network-online.target
+# Không bỏ cuộc dù khởi động lỗi nhiều lần (vd. DB lên chậm sau reboot)
+StartLimitIntervalSec=0
+
+[Service]
+User=linksnap
+EnvironmentFile=/etc/linksnap/app.env
+Environment=NODE_ENV=production HOST=127.0.0.1 PORT=%i
+ExecStart=/usr/bin/node /opt/linksnap/current/server.cjs
+Restart=always
+RestartSec=2
+TimeoutStopSec=15
+
+# App bị chiếm quyền cũng không ghi được vào hệ thống
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

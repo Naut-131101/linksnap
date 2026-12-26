@@ -1,0 +1,90 @@
+# Unit test cho cảnh báo: promtool test rules alert-rules.test.yml
+# CI chạy file này, nên sửa nhầm ngưỡng cũng bị chặn như sửa hỏng code.
+rule_files:
+  - alert-rules.yml
+evaluation_interval: 15s
+
+tests:
+  - name: Cả 2 instance chết thì AppDown kêu sau 1 phút, InstanceDown im lặng
+    interval: 15s
+    input_series:
+      - series: up{job="linksnap",instance="127.0.0.1:4001"}
+        values: 1x4 0x40
+      - series: up{job="linksnap",instance="127.0.0.1:4002"}
+        values: 1x4 0x40
+    alert_rule_test:
+      - eval_time: 1m45s # mới chết 30 giây: chưa được kêu
+        alertname: AppDown
+      - eval_time: 3m
+        alertname: AppDown
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: Website ngừng hoạt động, cả 2 instance đều chết
+              action: systemctl status 'linksnap@*' ; journalctl -u 'linksnap@*' -n 50
+              fix: systemctl restart linksnap@4001 linksnap@4002
+      - eval_time: 9m
+        alertname: InstanceDown
+
+  - name: Một instance chết thì chỉ InstanceDown kêu
+    interval: 15s
+    input_series:
+      - series: up{job="linksnap",instance="127.0.0.1:4001"}
+        values: 0x40
+      - series: up{job="linksnap",instance="127.0.0.1:4002"}
+        values: 1x40
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AppDown
+      - eval_time: 5m
+        alertname: InstanceDown
+        exp_alerts:
+          - exp_labels: { severity: warning, job: linksnap, instance: '127.0.0.1:4001' }
+            exp_annotations:
+              summary: Một instance đã chết (127.0.0.1:4001), web vẫn chạy nhờ instance còn lại
+              action: journalctl -u 'linksnap@*' -n 50
+              fix: systemctl restart linksnap@4001 linksnap@4002
+
+  - name: CPU 100% trong 2 phút không kêu, kéo dài thì kêu
+    interval: 15s
+    input_series:
+      - series: node_cpu_seconds_total{mode="idle",cpu="0"}
+        values: 0+15x20 300x8 315+15x40 # rảnh 5 phút, bận 2 phút, rảnh tiếp
+    alert_rule_test:
+      - eval_time: 7m
+        alertname: HighCPU
+      - eval_time: 12m
+        alertname: HighCPU
+  - name: CPU bận liên tục
+    interval: 15s
+    input_series:
+      - series: node_cpu_seconds_total{mode="idle",cpu="0"}
+        values: 0x60
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HighCPU
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: CPU đang ở mức 100%, kéo dài hơn 5 phút
+              action: top -b -n 1 | head -15
+              fix: Tìm process đứng đầu danh sách rồi xem log của nó
+
+  - name: Ổ đĩa dùng 90% kéo dài thì kêu
+    interval: 1m
+    input_series:
+      - series: node_filesystem_avail_bytes{mountpoint="/"}
+        values: 10x30
+      - series: node_filesystem_size_bytes{mountpoint="/"}
+        values: 100x30
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: DiskAlmostFull
+      - eval_time: 15m
+        alertname: DiskAlmostFull
+        exp_alerts:
+          - exp_labels: { severity: warning, mountpoint: / }
+            exp_annotations:
+              summary: Ổ đĩa đã dùng 90%
+              action: df -h / ; du -xh / --max-depth=2 | sort -h | tail
+              fix: journalctl --vacuum-size=200M ; docker image prune -a

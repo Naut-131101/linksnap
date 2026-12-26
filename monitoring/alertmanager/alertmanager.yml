@@ -1,0 +1,19 @@
+# __CHAT_ID__ được setup-monitoring.sh thay bằng giá trị trong config.env
+route:
+  receiver: telegram
+  group_by: [alertname]
+  group_wait: 10s      # gom các cảnh báo cùng loại rồi mới gửi
+  group_interval: 1m   # cũng là độ trễ tối đa của tin RESOLVED
+  repeat_interval: 3h  # chưa xử lý thì 3 tiếng nhắc lại
+
+templates:
+  - /etc/alertmanager/telegram.tmpl
+
+receivers:
+  - name: telegram
+    telegram_configs:
+      - bot_token_file: /run/secrets/telegram_token
+        chat_id: __CHAT_ID__
+        parse_mode: HTML
+        message: '{{ template "linksnap.telegram" . }}'
+        send_resolved: true
