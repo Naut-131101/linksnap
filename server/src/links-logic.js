@@ -5,7 +5,7 @@ import { randomInt } from 'node:crypto'
 const ALPHABET = '23456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ'
 const CODE_PATTERN = /^[a-zA-Z0-9_-]{3,32}$/
 
-export function generateCode(length = 5) {
+export function generateCode(length = 6) {
   let code = ''
   for (let i = 0; i < length; i++) code += ALPHABET[randomInt(ALPHABET.length)]
   return code
