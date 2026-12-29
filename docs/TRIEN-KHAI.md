@@ -66,7 +66,7 @@ Tab **Secrets**:
 | `VPS_PORT` | `<SSH_PORT>` |
 | `VPS_USER` | `deploy` |
 | `VPS_SSH_KEY` | Toàn bộ nội dung file `linksnap_deploy` |
-| `VPS_KNOWN_HOSTS` | Kết quả lệnh `ssh-keyscan -p <SSH_PORT> <IP>` |
+| `VPS_KNOWN_HOSTS` | Chạy trên VPS: `echo "[<IP>]:<SSH_PORT> $(cut -d' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)"` rồi chép cả dòng in ra |
 | `TELEGRAM_BOT_TOKEN` | Token của bot |
 | `TELEGRAM_CHAT_ID` | Số chat id |
 
